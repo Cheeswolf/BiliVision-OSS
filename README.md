@@ -14,12 +14,107 @@
 
 ## 架构
 
-```text
-公开 B 站链接 -> yt-dlp / 字幕接口 -> 本地媒体缓存
-                                  |-> FFmpeg -> 图像帧
-                                  |-> 字幕 / 局部音频 -> 本地 ASR
-                           MCP + OAuth -> AI 客户端
+### 系统逻辑架构
+
+BiliVision 负责获取、处理和返回视频素材，AI 客户端负责理解素材、回答问题。下图展示单个自托管服务内的逻辑模块，不代表独立部署的微服务。
+
+```mermaid
+flowchart TB
+    Client["AI 客户端<br/>ChatGPT / MCP 兼容客户端"]
+    subgraph Service["BiliVision 自托管服务"]
+        direction TB
+        Auth["接入与鉴权<br/>MCP · OAuth 2.1 · PKCE"]
+        Router["MCP 工具路由<br/>server.py"]
+        Limits["资源与并发控制<br/>配额 · 缓存上限 · 推理队列"]
+        subgraph Processing["媒体与文本处理"]
+            direction LR
+            Video["视频解析与获取<br/>video_source.py · yt-dlp"]
+            Frames["视觉处理<br/>video_frames.py · FFmpeg"]
+            Audio["音频提取<br/>audio_tools.py · FFmpeg"]
+            Transcript["转写协调<br/>on_demand.py · transcript_source.py"]
+            ASR["本地 CPU ASR<br/>Silero VAD · SenseVoiceSmall<br/>可选 faster-whisper fallback"]
+        end
+        subgraph Storage["本地持久化"]
+            direction LR
+            Media[("媒体缓存")]
+            TextCache[("字幕与 ASR 区间缓存")]
+            OAuthState[("OAuth 状态")]
+        end
+        Auth --> Router
+        Auth <--> OAuthState
+        Router -->|"get_video_info"| Video
+        Router -->|"get_frames"| Frames
+        Router -->|"get_audio"| Audio
+        Router -->|"get_transcript"| Transcript
+        Router -.-> Limits
+        Transcript -.-> Limits
+        Frames --> Video
+        Audio --> Video
+        Transcript -->|"仅需 ASR 时获取媒体"| Video
+        Transcript -->|"需转写区间"| ASR
+        ASR -->|"带时间戳的片段"| Transcript
+        Video <--> Media
+        Transcript <--> TextCache
+    end
+    Bili["外部数据源<br/>Bilibili 公开视频与原生字幕"]
+    Client <-->|"工具调用 / JSON / 图像 / 音频"| Auth
+    Video <-->|"元数据与媒体"| Bili
+    Transcript <-->|"原生字幕"| Bili
+
+    classDef entry fill:#dbeafe,stroke:#3b82f6,color:#1e3a8a;
+    classDef process fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e;
+    classDef storage fill:#fef3c7,stroke:#d97706,color:#78350f;
+    classDef external fill:#f1f5f9,stroke:#64748b,color:#334155;
+    class Client,Auth,Router entry;
+    class Video,Frames,Audio,Transcript,ASR,Limits process;
+    class Media,TextCache,OAuthState storage;
+    class Bili external;
 ```
+
+### 视频理解与按需转写流程
+
+客户端先查询视频信息，再按问题选择取帧和转写；两者可以独立调用。转写只在原生字幕不能完整覆盖目标区间时进入 ASR 路径，并复用已有 ASR 区间缓存。
+
+```mermaid
+flowchart TD
+    Start["提交公开视频链接"] --> Info["get_video_info<br/>解析链接、时长、分 P 与缓存信息"]
+    Info --> Choice{"按问题选择所需素材"}
+    Choice -->|"画面"| F["get_frames<br/>复用媒体缓存，按需下载"]
+    F --> FF["FFmpeg 抽帧 / 网格拼图"]
+    Choice -->|"文本"| T["get_transcript<br/>确定目标时间区间"]
+    T --> S{"原生字幕完整覆盖区间？"}
+    S -->|"是"| Sub["返回带时间戳的字幕"]
+    S -->|"否"| C["读取 ASR 区间缓存<br/>计算尚未覆盖的时间段"]
+    C --> G{"存在未覆盖区间？"}
+    G -->|"否"| Result["返回转写结果与覆盖状态"]
+    G -->|"是"| A["按预算提取局部音频<br/>默认每次新增 ASR 不超过 60 秒"]
+    A --> M["Silero VAD + SenseVoiceSmall<br/>必要且兼容时使用 faster-whisper"]
+    M --> Save["保存新识别区间"]
+    Save --> Result
+    Result --> Complete{"status = complete？"}
+    Complete -->|"是"| AI["AI 客户端结合素材<br/>理解视频并回答问题"]
+    Complete -->|"partial"| Next["客户端按 next_start 续取<br/>复用已处理区间"]
+    Next --> T
+    Complete -->|"error"| Error["返回错误与已有覆盖信息"]
+    FF --> AI
+    Sub --> AI
+
+    classDef entry fill:#dbeafe,stroke:#3b82f6,color:#1e3a8a;
+    classDef process fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e;
+    classDef decision fill:#fef3c7,stroke:#d97706,color:#78350f;
+    classDef output fill:#dcfce7,stroke:#16a34a,color:#14532d;
+    classDef failure fill:#fee2e2,stroke:#dc2626,color:#7f1d1d;
+    class Start,Info entry;
+    class F,FF,T,C,A,M,Save,Next process;
+    class Choice,S,G,Complete decision;
+    class Sub,Result,AI output;
+    class Error failure;
+```
+
+`complete` 表示目标时间区间已覆盖，不代表文字完全准确。访问受限、下载失败或资源超限时应返回错误；遇到平台拒绝时不规避访问控制。原始音频工具主要用于协议验证，ChatGPT 的视频语义理解以图像和文本为主。
+
+### MCP 工具
+
 
 | 工具 | 用途 |
 |---|---|
