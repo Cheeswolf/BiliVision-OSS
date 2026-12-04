@@ -1,0 +1,8 @@
+mcp>=1.12,<2
+Pillow>=10
+yt-dlp>=2025.1
+faster-whisper>=1.2,<2
+# PyAV 19 removed metadata_errors, which faster-whisper 1.2.1 passes to av.open.
+av==16.1.0
+sherpa-onnx>=2.0
+uvicorn>=0.30
