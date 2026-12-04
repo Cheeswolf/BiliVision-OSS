@@ -45,3 +45,7 @@ BiliVision 自身代码由本项目维护。以下组件/模型由第三方提�
 ## BiliNote 版权声明
 
 Copyright (c) 2024 Jeffery Huang. 上游 MIT 许可全文见 [BiliNote-MIT.txt](licenses/BiliNote-MIT.txt)。参考或改编位置包括 `bili_vision/video_source.py`、`video_frames.py`、`transcript_source.py`。本项目不声称拥有第三方代码、模型或标识的版权；上游历史参考提交尚未锁定。
+
+## OAuth 持久化参考
+
+`bili_vision/oauth_store.py` 参考了 [ha-mcp #1265](https://github.com/homeassistant-ai/ha-mcp/pull/1265) 的 DCR 持久化思路。ha-mcp 采用 MIT，Copyright (c) 2024 Julien。许可全文见 [ha-mcp-MIT.txt](licenses/ha-mcp-MIT.txt)。
