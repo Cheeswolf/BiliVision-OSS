@@ -1,0 +1,80 @@
+# BiliVision
+
+让支持 MCP 的 AI 客户端按需获取 B 站公开视频的真实画面与带时间戳的文本，让模型根据素材自行理解，而非仅依赖第三方摘要。
+
+**版本：v1.1.1 · 实验性、自托管、个人使用。** 本项目不提供公共托管实例，也不保证任意视频均可访问或完整理解。
+
+## 功能
+
+- 获取公开视频的元信息，支持 BV 链接、短链及分 P。
+- 按需提取单帧、多帧或带时间戳的网格拼图。
+- 优先使用可正常获取且覆盖目标区间的原生字幕，否则本地 CPU 按需 ASR（SenseVoiceSmall + Silero VAD；可选 faster-whisper fallback）。
+- 使用 MCP 工具提供素材；OAuth 2.1、PKCE、动态客户端注册和本地持久化状态；静态令牌仅用于本地调试。
+- 配额、域名校验、缓存管理；无需付费转写模型 API。
+
+## 架构
+
+```text
+公开 B 站链接 -> yt-dlp / 字幕接口 -> 本地媒体缓存
+                                  |-> FFmpeg -> 图像帧
+                                  |-> 字幕 / 局部音频 -> 本地 ASR
+                           MCP + OAuth -> AI 客户端
+```
+
+| 工具 | 用途 |
+|---|---|
+| ping | 连通性检查 |
+| visual_probe | 合成图片协议探针 |
+| get_video_info | 元信息、时长、缓存及配额 |
+| get_frames | 按时间提取画面 |
+| audio_probe | 原始音频协议探针 |
+| get_audio | 指定区间音频 |
+| get_transcript | 字幕优先、按需转写、部分结果续取 |
+
+## 快速开始（Windows）
+
+前置：Windows 10/11 x64、Python 3.11+、FFmpeg/ffprobe、可访问所需上游资源的网络。模型安装约 230 MB，媒体缓存需要额外磁盘空间。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\install_models.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\check_env.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
+```
+
+默认 MCP 地址为 `http://127.0.0.1:8765/mcp`，探活路径为 `/healthz`。首次启动会生成 OAuth 登录密码，保存在本地 `secrets\oauth_password.txt`，不要提交或分享此文件。
+
+若需要从远端 AI 客户端访问，请自行配置受控的 HTTPS 入口，并同时设置外部 URL 与 Host 白名单。示例域名不可直接访问。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1 -AllowedHosts "mcp.example.com" -PublicUrl "https://mcp.example.com"
+```
+
+随后在支持自定义 MCP 的客户端中添加自己的 HTTPS MCP 地址并选择 OAuth。具体配置见[安装指南](docs/INSTALL.md)。使用结束可执行 `scripts\stop.ps1`。
+
+## 已知限制
+
+- 离散抽帧并非连续视频感知；不能保证复述完整剧情。
+- 既有 ChatGPT 连接器实测未将 MCP AudioContent 传入模型上下文，音频语义请通过 get_transcript 获取。不同客户端与版本表现可能不同。
+- 区间转写单次默认最多新增 60 秒 ASR 音频；超过预算返回 partial、covered_ranges、missing_ranges、next_start。complete 只表示区间覆盖，不保证文字准确。
+- 长视频冷下载和 CPU 转写可能超时。性能取决于硬件、网络、模型状态和缓存；无人工 CER 基准。faster-whisper 需兼容的 CPU/运行时。
+- OAuth 面向个人使用，单一登录密码；非生产级多租户服务。公共访问必须认证；不保证客户端重启后的所有连接场景。
+- 仅正常访问有权获取的公开视频。不支持绕过登录、付费、DRM、地区限制或平台访问控制；遇到拒绝或 HTTP 412 应停止当前请求，不规避限制。
+
+## 文档与测试
+
+- [安装与配置](docs/INSTALL.md)
+- [MCP 工具使用](docs/MCP_TOOL_GUIDE.md)
+- [故障排查](docs/TROUBLESHOOTING.md)
+- [公开验收摘要](reports/VALIDATION.md)
+- [安全与隐私](SECURITY.md)
+- [第三方许可](docs/THIRD_PARTY_LICENSES.md)
+- [版本记录](CHANGELOG.md)
+
+源码在 `bili_vision/`，运行脚本在 `scripts/`，测试在 `tests/`。模型、下载素材、令牌、原始实验日志不随源码发布。
+
+## 致谢与许可
+
+感谢 [BiliNote](https://github.com/JefferyHcool/BiliNote) 提供的下载、抽帧和字幕处理思路及参考实现，以及 MCP Python SDK、yt-dlp、FFmpeg、sherpa-onnx 等开源生态。BiliVision 是独立项目，与哔哩哔哩、BiliNote 或 OpenAI 无官方隶属关系。
+
+本项目自有代码采用 [MIT License](LICENSE)，上游版权及许可见 [BiliNote 许可副本](docs/licenses/BiliNote-MIT.txt) 和[第三方许可声明](docs/THIRD_PARTY_LICENSES.md)。第三方组件和模型仍遵循各自许可。
