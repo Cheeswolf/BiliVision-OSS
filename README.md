@@ -34,6 +34,7 @@ flowchart TB
             Frames["视觉处理<br/>video_frames.py · FFmpeg"]
             Audio["音频提取<br/>audio_tools.py · FFmpeg"]
             Transcript["转写协调<br/>on_demand.py · transcript_source.py"]
+            Subtitle["原生字幕发现与读取<br/>subtitles.py · 轨道选择"]
             ASR["本地 CPU ASR<br/>Silero VAD · SenseVoiceSmall<br/>可选 faster-whisper fallback"]
         end
         subgraph Storage["本地持久化"]
@@ -41,6 +42,7 @@ flowchart TB
             Media[("媒体缓存")]
             TextCache[("字幕与 ASR 区间缓存")]
             OAuthState[("OAuth 状态")]
+            Cookie[("可选本地 B 站会话凭据")]
         end
         Auth --> Router
         Auth <--> OAuthState
@@ -52,6 +54,8 @@ flowchart TB
         Transcript -.-> Limits
         Frames --> Video
         Audio --> Video
+        Transcript -->|"查询字幕或读取缓存"| Subtitle
+        Cookie -->|"仅用于授权轨道发现与登录检查"| Subtitle
         Transcript -->|"仅需 ASR 时获取媒体"| Video
         Transcript -->|"需转写区间"| ASR
         ASR -->|"带时间戳的片段"| Transcript
@@ -61,15 +65,15 @@ flowchart TB
     Bili["外部数据源<br/>Bilibili 公开视频与原生字幕"]
     Client <-->|"工具调用 / JSON / 图像 / 音频"| Auth
     Video <-->|"元数据与媒体"| Bili
-    Transcript <-->|"原生字幕"| Bili
+    Subtitle <-->|"轨道发现 / 匿名读取字幕正文"| Bili
 
     classDef entry fill:#dbeafe,stroke:#3b82f6,color:#1e3a8a;
     classDef process fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e;
     classDef storage fill:#fef3c7,stroke:#d97706,color:#78350f;
     classDef external fill:#f1f5f9,stroke:#64748b,color:#334155;
     class Client,Auth,Router entry;
-    class Video,Frames,Audio,Transcript,ASR,Limits process;
-    class Media,TextCache,OAuthState storage;
+    class Video,Frames,Audio,Transcript,Subtitle,ASR,Limits process;
+    class Media,TextCache,OAuthState,Cookie storage;
     class Bili external;
 ```
 
@@ -84,7 +88,12 @@ flowchart TD
     Choice -->|"画面"| F["get_frames<br/>复用媒体缓存，按需下载"]
     F --> FF["FFmpeg 抽帧 / 网格拼图"]
     Choice -->|"文本"| T["get_transcript<br/>确定目标时间区间"]
-    T --> S{"原生字幕完整覆盖区间？"}
+    T --> Mode{"subtitle_only = true？"}
+    Mode -->|"是"| Native["查询可用原生字幕<br/>人工中文 → 中文 AI → 其他语言"]
+    Native --> Available{"存在可读取的字幕？"}
+    Available -->|"是"| NativeResult["返回字幕与覆盖状态<br/>complete / partial，不运行 ASR"]
+    Available -->|"否"| NativeError["返回字幕错误及 error_class<br/>不回退 ASR"]
+    Mode -->|"否（默认）"| S{"原生字幕完整覆盖区间？"}
     S -->|"是"| Sub["返回带时间戳的字幕"]
     S -->|"否"| C["读取 ASR 区间缓存<br/>计算尚未覆盖的时间段"]
     C --> G{"存在未覆盖区间？"}
@@ -100,6 +109,7 @@ flowchart TD
     Complete -->|"error"| Error["返回错误与已有覆盖信息"]
     FF --> AI
     Sub --> AI
+    NativeResult --> AI
 
     classDef entry fill:#dbeafe,stroke:#3b82f6,color:#1e3a8a;
     classDef process fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e;
@@ -107,13 +117,13 @@ flowchart TD
     classDef output fill:#dcfce7,stroke:#16a34a,color:#14532d;
     classDef failure fill:#fee2e2,stroke:#dc2626,color:#7f1d1d;
     class Start,Info entry;
-    class F,FF,T,C,A,M,Save,Next process;
-    class Choice,S,G,Complete decision;
-    class Sub,Result,AI output;
-    class Error failure;
+    class F,FF,T,C,A,M,Save,Next,Native process;
+    class Choice,Mode,Available,S,G,Complete decision;
+    class Sub,Result,AI,NativeResult output;
+    class Error,NativeError failure;
 ```
 
-`complete` 表示目标时间区间已覆盖，不代表文字完全准确。访问受限、下载失败或资源超限时应返回错误；遇到平台拒绝时不规避访问控制。原始音频工具主要用于协议验证，ChatGPT 的视频语义理解以图像和文本为主。
+`complete` 表示目标时间区间已覆盖，不代表文字完全准确。纯字幕模式中，字幕片段存在时间空隙时可返回 `partial`；重复请求相同空隙不一定能补齐字幕，也不会触发 ASR。访问受限、下载失败或资源超限时应返回错误；遇到平台拒绝时不规避访问控制。原始音频工具主要用于协议验证，ChatGPT 的视频语义理解以图像和文本为主。
 
 ### MCP 工具
 
@@ -126,13 +136,29 @@ flowchart TD
 | get_frames | 按时间提取画面 |
 | audio_probe | 原始音频协议探针 |
 | get_audio | 指定区间音频 |
-| get_transcript | 字幕优先、按需转写、部分结果续取 |
+| get_transcript | 字幕优先、按需 ASR、部分结果续取；支持 `subtitle_only` |
+
+`get_transcript` 的参数：`video_url`（B 站链接）、`start`（起始秒数，默认 0）、`end`（结束秒数，省略则到片尾）、`subtitle_only`（默认 false）。
+
+纯字幕模式 MCP 调用参数示例（请替换为实际公开视频链接）：
+
+```json
+{
+  "video_url": "YOUR_BILIBILI_VIDEO_URL",
+  "start": 0,
+  "subtitle_only": true
+}
+```
+
+默认模式会按需执行本地 ASR；纯字幕模式不会下载媒体或执行 ASR。超过媒体下载时长上限的视频仍可尝试获取原生字幕。
 
 ## 快速开始（Windows）
 
 前置：Windows 10/11 x64、Python 3.11+、FFmpeg/ffprobe、可访问所需上游资源的网络。模型安装约 230 MB，媒体缓存需要额外磁盘空间。
 
 ```powershell
+git clone https://github.com/Cheeswolf/BiliVision-OSS.git
+cd BiliVision-OSS
 powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\install_models.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\check_env.ps1
@@ -148,6 +174,15 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1 -AllowedHosts "mcp.
 ```
 
 随后在支持自定义 MCP 的客户端中添加自己的 HTTPS MCP 地址并选择 OAuth。具体配置见[安装指南](docs/INSTALL.md)。使用结束可执行 `scripts\stop.ps1`。
+
+### 可选：配置 B 站登录态字幕
+
+如需发现账户有权访问的字幕轨道，请在本机登录 B 站，并将自己的会话 Cookie 保存至 `secrets/bilibili_cookie.txt`（该目录已被 Git 忽略）。若使用自定义路径，可在启动服务前配置 `BILIVISION_BILIBILI_COOKIE_FILE`；临时测试也可使用 `BILIVISION_BILIBILI_COOKIE` 环境变量，环境变量优先于文件。配置后如服务未读取新设置，请重新启动服务。
+
+- 只将会话凭据保存在自己控制的设备中，限制文件访问权限，不提交 Git，不发送给 AI 客户端。
+- 凭据仅用于字幕轨道发现与登录检查，字幕正文请求不携带 Cookie。
+- 不配置凭据仍可使用默认按需 ASR；纯字幕模式在缺少所需登录态、登录过期或字幕不可用时返回明确错误。
+- 仅访问自己有权获取的内容。详细配置见[安装指南](docs/INSTALL.md#41-可选b-站登录态字幕发现)。
 
 ## 已知限制
 
@@ -176,4 +211,4 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1 -AllowedHosts "mcp.
 
 感谢 [BiliNote](https://github.com/JefferyHcool/BiliNote) 提供的下载、抽帧和字幕处理思路及参考实现，以及 MCP Python SDK、yt-dlp、FFmpeg、sherpa-onnx 等开源生态。BiliVision 是独立项目，与哔哩哔哩、BiliNote 或 OpenAI 无官方隶属关系。
 
-本项目自有代码采用 [MIT License](LICENSE)，上游版权及许可见 [BiliNote 许可副本](docs/licenses/BiliNote-MIT.txt) 和[第三方许可声明](docs/THIRD_PARTY_LICENSES.md)。第三方组件和模型仍遵循各自许可。
+本项目自有代码采用 [MIT License](LICENSE)，上游版权及许可见 [BiliNote 许可副本](docs/licenses/BiliNote-MIT.txt)、[ha-mcp 许可副本](docs/licenses/ha-mcp-MIT.txt) 和[第三方许可声明](docs/THIRD_PARTY_LICENSES.md)。第三方组件和模型仍遵循各自许可。
