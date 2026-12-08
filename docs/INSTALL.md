@@ -1,6 +1,6 @@
 # 安装指南（Windows）
 
-适用版本：V1.1.1。目标：一台可访问 B 站公开视频的 Windows 10/11 机器。
+适用版本：V1.2.0。目标：一台可访问 B 站公开视频的 Windows 10/11 机器。
 
 ## 1. 前置要求
 
@@ -65,6 +65,10 @@ secrets\oauth_password.txt
 
 `/healthz` 不需要认证，仅用于本机探活。
 
+### 4.1 可选：B 站登录态字幕发现
+
+若需要访问账户有权获取的字幕，可在本机 `secrets/bilibili_cookie.txt` 配置自己的会话 Cookie，或者通过 `BILIVISION_BILIBILI_COOKIE_FILE` 指定凭据文件；临时测试可使用 `BILIVISION_BILIBILI_COOKIE` 环境变量（优先于文件）。凭据应仅保存在本机、限制文件访问权限，不提交 Git、不发送给 MCP 客户端。字幕正文请求不携带 Cookie。未配置、过期或访问受限时，纯字幕模式返回错误，不规避平台访问限制。
+
 ## 5. 启动与停止
 
 ```powershell
@@ -116,7 +120,9 @@ ChatGPT → Plugins → Add custom MCP server → `https://<域名>/mcp` → 认
 | `BILIVISION_PORT` | 8765 | 监听端口 |
 | `BILIVISION_MAX_CALLS_PER_MINUTE` | 30 | 工具调用频率 |
 | `BILIVISION_MAX_DOWNLOADS_PER_10_MINUTES` | 3 | 新视频下载频率 |
-| `BILIVISION_MAX_VIDEO_SECONDS` | 1800 | 单视频时长上限 |
+| `BILIVISION_BILIBILI_COOKIE_FILE` | `secrets/bilibili_cookie.txt` | 可选，本地字幕发现凭据文件 |
+| `BILIVISION_BILIBILI_COOKIE` | 无 | 可选，临时凭据环境变量，优先于文件 |
+| `BILIVISION_MAX_VIDEO_SECONDS` | 1800 | 媒体下载时长上限，不限制原生字幕读取 |
 | `BILIVISION_MAX_VIDEO_BYTES` | 300 MB | 单视频体积上限 |
 | `BILIVISION_CACHE_LIMIT_BYTES` | 2 GB | 媒体/转写缓存上限 |
 | `BILIVISION_SHORT_AUDIO_SECONDS` | 60 | 不超过该时长走单次直推，否则 VAD 分段 |

@@ -31,7 +31,7 @@
 - 精确定位：`timestamps=[T], grid=false`。
 - 拼图每格都有 `mm:ss`，可直接引用时间点。
 
-### `get_transcript(video_url?, start?, end?)`
+### `get_transcript(video_url?, start?, end?, subtitle_only?)`
 
 返回 JSON 文本，保留旧字段并新增完整性字段：
 
@@ -53,6 +53,7 @@
 
 用法：
 
+- **纯字幕模式**：`subtitle_only=true` 不下载视频、不提取音频、不执行 ASR；按人工中文、中文 AI、其他可用语言的优先级选择字幕。可选本地登录态配置见安装指南。无可用字幕、登录过期或访问受限时返回 `status=error`，错误类别包括 `SubtitleLoginRequired`、`SubtitleLoginExpired`、`SubtitleAccessDenied` 和 `SubtitleUnavailable`，不回退 ASR。
 - 片段优先：`start=T-15, end=T+15`；只处理该区间缺口，已缓存部分 0 秒 ASR。
 - 单次最多新增 60 秒 ASR 音频；`status=partial` 时用 `next_start` 继续，直到 `complete=true`，不要丢弃 `missing_ranges`。
 - 全片：`start=0, end=<duration>` 会按 60 秒分多次返回 partial 或一次 complete，取决于剩余预算与缓存。
@@ -94,14 +95,14 @@
 |---|---|
 | 工具调用 | 30 次/分钟 |
 | 新视频下载 | 3 次/10 分钟 |
-| 单视频时长 | 1800 s |
+| 媒体下载时长 | 1800 s |
 | 单视频体积 | 300 MB |
 | 缓存 | 2 GB（LRU） |
 
 - `rate limit` / `download limit`：等待窗口结束，不要立刻重试。
 - `401`：连接器未完成 OAuth 授权或 token 过期；重新在 ChatGPT 中连接并输入本地 OAuth 密码。
 - `421 Invalid Host header`：隧道域名未加入 `BILIVISION_ALLOWED_HOSTS`。
-- `video is ... long`：超过时长上限，换视频。
+- `video is ... long`：超过媒体下载时长上限；原生字幕可独立读取，纯字幕模式不触发媒体下载。
 - `unsupported host`：只支持公开 B 站 https 链接。
 
 ## 五、不要做

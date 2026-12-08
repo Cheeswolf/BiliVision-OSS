@@ -278,7 +278,8 @@ def get_info(url: str = "", refresh: bool = False) -> dict:
         if webpage:
             _validate_host(webpage)
         duration = raw.get("duration")
-        _check_duration(duration)
+        # Metadata and native subtitles do not download media. Enforce the
+        # duration limit in ensure_video(), only before a new media download.
         info = {
             "schema": 3,
             "video_id": key,
@@ -324,7 +325,7 @@ def ensure_video(url: str = "") -> Path:
     if path.exists() and path.stat().st_size > 0:
         return path
 
-    info = get_info(canonical)  # validates duration and warms metadata
+    info = get_info(canonical)  # warms metadata; download limit is checked below
     _check_duration(info.get("duration_seconds"))
 
     with _download_lock:

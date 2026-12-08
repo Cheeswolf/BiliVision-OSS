@@ -239,16 +239,25 @@ def main():
         start: float = 0.0,
         end: float | None = None,
         video_url: str = '',
+        subtitle_only: bool = False,
     ) -> str:
         """Return a timestamped transcript for [start, end) seconds.
 
         Works for any public Bilibili video URL (BV link or b23.tv short link).
         Prefers Bilibili subtitles when they cover the requested range;
         otherwise only the uncached parts of the range are transcribed locally.
+        Set subtitle_only=true to return subtitles only: that mode never
+        downloads the video, extracts audio, loads the ASR model or falls back
+        to ASR. A subtitle-only request for a video without visible subtitles
+        returns status=error with a stable error_class instead.
+        Subtitle tracks need an optional local BiliBili login session
+        (configured on the server, never passed through this tool); anonymous
+        requests only see tracks that Bilibili exposes publicly.
         Returns JSON with video_id, source, language, start/end (echo),
         effective_start/effective_end, segments [{start, end, text}],
         full_text, complete, status, covered_ranges, missing_ranges,
-        next_start (when partial), cache_hit, timings and model.
+        next_start (when partial), cache_hit, timings, model and subtitle
+        metadata (state, source, language, generation_type, track info).
         A partial result means part of the range was not processed yet: call
         again with next_start to continue. Complete silence returns
         complete=true with an empty segments list, which is not an error.
@@ -258,7 +267,8 @@ def main():
         import asyncio
 
         data = await asyncio.to_thread(
-            load_transcript, video_url or DEFAULT_VIDEO_URL, start, end
+            load_transcript, video_url or DEFAULT_VIDEO_URL, start, end,
+            subtitle_only=subtitle_only,
         )
         return json.dumps(data, ensure_ascii=False)
 

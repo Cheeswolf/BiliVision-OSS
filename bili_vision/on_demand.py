@@ -54,8 +54,9 @@ from .transcript_source import (
     _load_wav,
     _sensevoice_segments,
     _vad_ranges,
-    fetch_subtitles,
 )
+from .subtitles import cookie_status as subtitle_cookie_status
+from .subtitles import fetch_subtitles_detailed
 from .video_source import (
     ensure_video,
     enforce_cache_limit,
@@ -69,6 +70,10 @@ ROOT = Path(__file__).resolve().parents[1]
 LOG_PATH = ROOT / "logs" / "transcript.jsonl"
 
 SCHEMA = 5
+# Subtitle cache is versioned separately: V1.2 stores the chosen track's
+# language/generation metadata next to the segments. The ASR cache schema above
+# is unchanged, so existing ASR progress stays valid.
+SUBTITLE_SCHEMA = 6
 SENSEVOICE_MODEL_ID = "sensevoice-small-int8-v5"
 WHISPER_MODEL_ID = "faster-whisper-small-int8"
 LANGUAGE_POLICY = "auto"
@@ -76,6 +81,12 @@ SILENCE_PEAK = 0.003
 MIN_AUDIO_SECONDS = 0.03
 SUBTITLE_PAD_START = 0.15
 SUBTITLE_PAD_END = 0.75
+# A subtitle track normally ends a little before the video does; a trailing gap
+# no larger than this still counts as covered so a full-video subtitle request
+# is not forced into ASR just for the last second. Likewise a tiny leading gap
+# (subtitle starts slightly after 0) is treated as covered.
+SUBTITLE_END_TOLERANCE = 2.0
+SUBTITLE_START_TOLERANCE = 0.5
 MAX_LOOP_ITERATIONS = 64
 VAD_MIN_RANGE_SECONDS = 0.10
 
@@ -587,10 +598,10 @@ def _load_subtitle_state(key: str) -> tuple[dict | None, bool]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None, False
-    if not isinstance(data, dict) or data.get("schema") != SCHEMA or data.get("video_id") != key:
+    if not isinstance(data, dict) or data.get("schema") != SUBTITLE_SCHEMA or data.get("video_id") != key:
         return None, False
     status = data.get("status")
-    if status not in {"ok", "none", "error"}:
+    if status not in {"ok", "none", "login_required", "login_expired", "access_denied", "error"}:
         return None, False
     fetched = data.get("fetched_at")
     if not _finite(fetched):
@@ -614,33 +625,103 @@ def _load_subtitle_state(key: str) -> tuple[dict | None, bool]:
     return data, True
 
 
-def _fetch_subtitle_state(canonical: str, key: str) -> dict:
+def fetch_subtitles(canonical: str, *, refresh: bool = False) -> dict:
+    """Patchable indirection to the V1.2 subtitle discovery module.
+
+    Kept as a module-level function so tests and local tooling can stub subtitle
+    discovery without touching the network. The real implementation returns the
+    detailed status dict (``status``/``tracks``/``segments``/track metadata).
+    """
+    return fetch_subtitles_detailed(canonical, refresh=refresh)
+
+
+def _fetch_subtitle_state(canonical: str, key: str, *, refresh: bool = False) -> dict:
+    """Fetch subtitle state via the V1.2 optional-login subtitle module."""
+    base = {"schema": SUBTITLE_SCHEMA, "kind": "subtitle", "video_id": key,
+            "segments": [], "fetched_at": time.time(), "failures": 1}
     try:
-        fetched = fetch_subtitles(canonical)
+        detail = fetch_subtitles(canonical, refresh=refresh)
     except Exception as exc:  # noqa: BLE001 - subtitle failure falls back to ASR
+        return {**base, "status": "error", "reason": "fetch_error",
+                "error_class": type(exc).__name__, "language": None, "covered_end": 0.0}
+    if detail is None:
+        return {**base, "status": "none", "reason": "no_tracks",
+                "language": None, "covered_end": 0.0, "failures": 0}
+    if not isinstance(detail, dict):
+        return {**base, "status": "error", "reason": "invalid_detail",
+                "error_class": "SubtitleError", "language": None, "covered_end": 0.0}
+    status = detail.get("status")
+    if status is None:
+        # Legacy/test stub shape: {"segments": [...], "language": ...}
+        segments = _valid_subtitle_segments(detail.get("segments"))
+        if not segments:
+            return {**base, "status": "none", "reason": "invalid_segments",
+                    "language": None, "covered_end": 0.0, "failures": 0}
         return {
-            "schema": SCHEMA, "kind": "subtitle", "video_id": key, "status": "error",
-            "segments": [], "language": None, "covered_end": 0.0,
-            "error_class": type(exc).__name__, "fetched_at": time.time(), "failures": 1,
+            **base,
+            "status": "ok",
+            "segments": segments,
+            "language": detail.get("language") or "unknown",
+            "language_doc": detail.get("language_doc") or "",
+            "generation_type": detail.get("generation_type"),
+            "subtitle_type": detail.get("subtitle_type"),
+            "ai_type": detail.get("ai_type"),
+            "ai_status": detail.get("ai_status"),
+            "track_id": detail.get("track_id"),
+            "track_count": detail.get("track_count"),
+            "source": detail.get("source") or "bilibili_subtitle",
+            "covered_end": max(item["end"] for item in segments),
+            "failures": 0,
         }
-    segments = _valid_subtitle_segments((fetched or {}).get("segments"))
-    if not segments:
+    if status == "ok":
+        segments = _valid_subtitle_segments(detail.get("segments"))
+        if not segments:
+            return {**base, "status": "none", "reason": "invalid_segments",
+                    "language": None, "covered_end": 0.0, "failures": 0}
         return {
-            "schema": SCHEMA, "kind": "subtitle", "video_id": key, "status": "none",
-            "segments": [], "language": None, "covered_end": 0.0, "fetched_at": time.time(),
+            **base,
+            "status": "ok",
+            "segments": segments,
+            "language": detail.get("language") or "unknown",
+            "language_doc": detail.get("language_doc") or "",
+            "generation_type": detail.get("generation_type"),
+            "subtitle_type": detail.get("subtitle_type"),
+            "ai_type": detail.get("ai_type"),
+            "ai_status": detail.get("ai_status"),
+            "track_id": detail.get("track_id"),
+            "track_count": detail.get("track_count"),
+            "source": detail.get("source") or "bilibili_subtitle",
+            "covered_end": max(item["end"] for item in segments),
+            "failures": 0,
         }
+    if status == "none":
+        return {**base, "status": "none", "reason": detail.get("reason"),
+                "language": None, "covered_end": 0.0, "failures": 0}
+    # login_required / login_expired / access_denied / error: keep the class for
+    # the response and back off so a stale login is not retried on every call.
     return {
-        "schema": SCHEMA, "kind": "subtitle", "video_id": key, "status": "ok",
-        "segments": segments, "language": (fetched or {}).get("language") or "unknown",
-        "covered_end": max(item["end"] for item in segments), "fetched_at": time.time(),
+        **base,
+        "status": status if status in {"login_required", "login_expired", "access_denied"} else "error",
+        "reason": detail.get("reason"),
+        "error_class": detail.get("error_class") or _SUBTITLE_STATUS_CLASS.get(status, "SubtitleError"),
+        "language": None,
+        "covered_end": 0.0,
     }
 
 
-def _subtitle_state(canonical: str, key: str) -> tuple[dict, bool]:
-    cached, fresh = _load_subtitle_state(key)
-    if cached is not None and fresh:
-        return cached, True
-    state = _fetch_subtitle_state(canonical, key)
+def _subtitle_state(canonical: str, key: str, *, refresh: bool = False) -> tuple[dict, bool]:
+    cached = None
+    fresh = False
+    if not refresh:
+        cached, fresh = _load_subtitle_state(key)
+        if cached is not None and cached.get("status") == "login_required" \
+                and subtitle_cookie_status().get("configured"):
+            # Credentials were added after the negative cache was written; a
+            # cached "login required" must not hide the newly available tracks.
+            cached, fresh = None, False
+        if cached is not None and fresh:
+            return cached, True
+    state = _fetch_subtitle_state(canonical, key, refresh=refresh)
     if state.get("status") != "ok" and cached is not None and cached.get("status") == "ok":
         stale = dict(cached)
         failures = int(cached.get("failures") or 0) + 1
@@ -655,7 +736,7 @@ def _subtitle_state(canonical: str, key: str) -> tuple[dict, bool]:
         except OSError:
             pass
         return stale, True
-    if state.get("status") == "error":
+    if state.get("status") not in {"ok", "none"}:
         state["failures"] = int((cached or {}).get("failures") or 0) + 1
     else:
         state["failures"] = 0
@@ -667,12 +748,50 @@ def _subtitle_state(canonical: str, key: str) -> tuple[dict, bool]:
     return state, False
 
 
-def _subtitle_coverage(segments: list[dict]) -> list[list[float]]:
+_SUBTITLE_STATUS_CLASS = {
+    "login_required": "SubtitleLoginRequired",
+    "login_expired": "SubtitleLoginExpired",
+    "access_denied": "SubtitleAccessDenied",
+    "none": "SubtitleUnavailable",
+    "error": "SubtitleError",
+}
+
+
+def _subtitle_info(state: dict, cached: bool, *, used: bool = False) -> dict:
+    info = {
+        "state": state.get("status", "error"),
+        "used": bool(used),
+        "cached": bool(cached),
+        "language": state.get("language"),
+        "language_doc": state.get("language_doc"),
+        "source": state.get("source") if state.get("status") == "ok" else None,
+        "generation_type": state.get("generation_type"),
+        "subtitle_type": state.get("subtitle_type"),
+        "ai_type": state.get("ai_type"),
+        "track_id": state.get("track_id"),
+        "track_count": state.get("track_count"),
+        "stale": bool(state.get("stale")),
+        "reason": state.get("reason"),
+        "error_class": state.get("error_class"),
+    }
+    return info
+
+
+def _subtitle_coverage(segments: list[dict], duration: float | None = None) -> list[list[float]]:
     ranges = [
         [max(0.0, item["start"] - SUBTITLE_PAD_START), item["end"] + SUBTITLE_PAD_END]
         for item in segments
     ]
-    return _merge_ranges(ranges)
+    merged = _merge_ranges(ranges)
+    if merged:
+        if merged[0][0] <= SUBTITLE_START_TOLERANCE:
+            merged[0][0] = 0.0
+    if duration and merged:
+        end_limit = float(duration)
+        merged[-1][1] = min(merged[-1][1], end_limit)
+        if merged[-1][1] >= end_limit - SUBTITLE_END_TOLERANCE:
+            merged[-1][1] = end_limit
+    return merged
 
 
 # ---------------------------------------------------------------- text helpers
@@ -1023,7 +1142,8 @@ def _build_result(*, key: str, request_id: str, request_start, request_end,
                   language, segments: list[dict], covered, missing, cache_hit: bool,
                   timings: dict, counters: dict, total_seconds: float, engines: dict,
                   subtitle: dict, fallback_reason: str | None, status: str = "complete",
-                  error: str | None = None, error_class: str | None = None) -> dict:
+                  error: str | None = None, error_class: str | None = None,
+                  model: str | None = SENSEVOICE_MODEL_ID, subtitle_only: bool = False) -> dict:
     complete = status == "complete"
     payload = {
         "video_id": key,
@@ -1042,7 +1162,8 @@ def _build_result(*, key: str, request_id: str, request_start, request_end,
         "missing_ranges": [[round(a, 3), round(b, 3)] for a, b in missing],
         "next_start": round(missing[0][0], 3) if missing else None,
         "cache_hit": bool(cache_hit),
-        "model": SENSEVOICE_MODEL_ID,
+        "model": model,
+        "subtitle_only": bool(subtitle_only),
         "engines": engines,
         "fallback_reason": fallback_reason,
         "subtitle": subtitle,
@@ -1122,9 +1243,89 @@ def _model_init_delta(before: dict) -> float:
     return round(seconds, 3)
 
 
+def _subtitle_only_result(*, key: str, request_id: str, request_start, request_end,
+                          effective_start: float, effective_end: float, canonical: str,
+                          refresh: bool, timings: dict, counters: dict,
+                          wall_started: float, duration: float, subtitle_info: dict) -> dict:
+    """Return a subtitle-only result without touching video, audio or ASR.
+
+    ``subtitle_only=True`` promises that no video is downloaded, no audio is
+    extracted and no ASR model is loaded. Missing subtitles / auth / access
+    failures are reported as ``status="error"`` with a stable ``error_class``.
+    """
+    subtitle_started = time.perf_counter()
+    state, subtitle_cached = _subtitle_state(canonical, key, refresh=refresh)
+    timings["subtitle_seconds"] = time.perf_counter() - subtitle_started
+    info = _subtitle_info(state, subtitle_cached)
+    status = state.get("status")
+    language = state.get("language") or "unknown"
+
+    if status == "ok":
+        coverage = _subtitle_coverage(state.get("segments") or [], duration)
+        covered, missing = _subtract_ranges(coverage, effective_start, effective_end)
+        segments = _slice_subtitle(state.get("segments") or [], effective_start, effective_end)
+        info["used"] = True
+        payload = _build_result(
+            key=key, request_id=request_id, request_start=request_start,
+            request_end=request_end, effective_start=effective_start,
+            effective_end=effective_end, source="bilibili_subtitle",
+            language=language, segments=segments, covered=covered, missing=missing,
+            cache_hit=subtitle_cached, timings=timings, counters=counters,
+            total_seconds=time.perf_counter() - wall_started,
+            engines={"bilibili_subtitle": 1}, subtitle=info,
+            fallback_reason=None,
+            status="complete" if not missing else "partial",
+            model=None, subtitle_only=True,
+        )
+        _log_request(payload, duration, extra={"subtitle_used": True, "subtitle_only": True})
+        return payload
+
+    if status == "none":
+        error_class = "SubtitleUnavailable"
+        message = (
+            "no subtitle track is available for this video; subtitle_only mode "
+            "never falls back to ASR"
+        )
+    elif status in {"login_required", "login_expired", "access_denied"}:
+        error_class = _SUBTITLE_STATUS_CLASS[status]
+        if status == "login_required":
+            message = (
+                "bilibili hides subtitle tracks for anonymous viewers; configure a local "
+                "bilibili login cookie (BILIVISION_BILIBILI_COOKIE_FILE or "
+                "BILIVISION_BILIBILI_COOKIE) to enable subtitle discovery; subtitle_only "
+                "mode never falls back to ASR"
+            )
+        elif status == "login_expired":
+            message = (
+                "the configured bilibili login session is expired or invalid; refresh the "
+                "local cookie; subtitle_only mode never falls back to ASR"
+            )
+        else:
+            message = (
+                "bilibili refused subtitle access for this video; subtitle_only mode never "
+                "falls back to ASR"
+            )
+    else:
+        error_class = state.get("error_class") or "SubtitleError"
+        message = "subtitle discovery failed; subtitle_only mode never falls back to ASR"
+
+    payload = _build_result(
+        key=key, request_id=request_id, request_start=request_start,
+        request_end=request_end, effective_start=effective_start,
+        effective_end=effective_end, source="none", language=language,
+        segments=[], covered=[], missing=[[effective_start, effective_end]],
+        cache_hit=subtitle_cached, timings=timings, counters=counters,
+        total_seconds=time.perf_counter() - wall_started, engines={},
+        subtitle=info, fallback_reason=None, status="error",
+        error=message, error_class=error_class, model=None, subtitle_only=True,
+    )
+    _log_request(payload, duration, extra={"subtitle_used": False, "subtitle_only": True})
+    return payload
+
+
 # ---------------------------------------------------------------- public API
 def get_transcript(url: str = "", start: float = 0.0, end: float | None = None,
-                   refresh: bool = False) -> dict:
+                   refresh: bool = False, subtitle_only: bool = False) -> dict:
     request_id = uuid.uuid4().hex[:12]
     wall_started = time.perf_counter()
     canonical = resolve_url(url)
@@ -1151,22 +1352,29 @@ def get_transcript(url: str = "", start: float = 0.0, end: float | None = None,
             engines={}, subtitle=subtitle_info, fallback_reason=None,
             status="error", error="empty range: end must be greater than start",
             error_class="TranscriptRangeError",
+            model=None if subtitle_only else SENSEVOICE_MODEL_ID,
+            subtitle_only=subtitle_only,
         )
         _log_request(payload, duration)
         return payload
+
+    if subtitle_only:
+        return _subtitle_only_result(
+            key=key, request_id=request_id, request_start=request_start,
+            request_end=request_end, effective_start=effective_start,
+            effective_end=effective_end, canonical=canonical, refresh=refresh,
+            timings=timings, counters=counters, wall_started=wall_started,
+            duration=duration, subtitle_info=subtitle_info,
+        )
 
     with _video_session(key):
         # 1) subtitles only when their own segments cover the whole request
         subtitle_started = time.perf_counter()
         state, subtitle_cached = _subtitle_state(canonical, key)
         timings["subtitle_seconds"] = time.perf_counter() - subtitle_started
-        subtitle_info = {
-            "state": state.get("status", "error"), "used": False,
-            "cached": bool(subtitle_cached), "language": state.get("language"),
-            "stale": bool(state.get("stale")),
-        }
+        subtitle_info = _subtitle_info(state, subtitle_cached)
         if state.get("status") == "ok":
-            coverage = _subtitle_coverage(state.get("segments") or [])
+            coverage = _subtitle_coverage(state.get("segments") or [], duration)
             covered, missing = _subtract_ranges(coverage, effective_start, effective_end)
             if not missing:
                 segments = _slice_subtitle(state.get("segments") or [], effective_start, effective_end)
@@ -1368,7 +1576,8 @@ def _log_request(payload: dict, duration: float, extra: dict | None = None) -> N
         "error_class": payload.get("error_class"),
         "rss_mb": _rss_mb(),
         "gate": GATE.snapshot(),
-        "models": MODELS.snapshot(),
+        # Pure subtitle mode must not touch the ASR registry at all.
+        "models": None if payload.get("subtitle_only") else MODELS.snapshot(),
     }
     if extra:
         event.update(extra)

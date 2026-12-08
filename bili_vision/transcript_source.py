@@ -70,40 +70,17 @@ def _signed_url(url: str) -> str:
     return url
 
 
-def fetch_subtitles(url: str = "") -> dict | None:
-    canonical = resolve_url(url)
-    vid = video_id(canonical)
-    view = _get_json(f"https://api.bilibili.com/x/web-interface/view?bvid={vid}")
-    if view.get("code") != 0:
-        return None
-    pages = (view.get("data") or {}).get("pages") or []
-    if not pages:
-        return None
-    page = page_number(canonical)
-    if page > len(pages):
-        return None
-    cid = pages[page - 1]["cid"]
-    player = _get_json(f"https://api.bilibili.com/x/player/wbi/v2?bvid={vid}&cid={cid}")
-    subtitles = ((player.get("data") or {}).get("subtitle") or {}).get("subtitles") or []
-    if not subtitles:
-        return None
-    subtitles.sort(key=lambda item: 0 if "zh" in (item.get("lan") or "").lower() else 1)
-    chosen = subtitles[0]
-    body = _get_json(_signed_url(chosen["subtitle_url"]))
-    segments = [
-        {"start": round(float(item["from"]), 2), "end": round(float(item["to"]), 2),
-         "text": str(item.get("content", "")).strip()}
-        for item in body.get("body") or []
-        if str(item.get("content", "")).strip()
-    ]
-    if not segments:
-        return None
-    return {
-        "source": "bilibili_subtitle",
-        "language": chosen.get("lan"),
-        "video_id": video_key(canonical),
-        "segments": segments,
-    }
+def fetch_subtitles(url: str = "", *, refresh: bool = False) -> dict | None:
+    """Delegate subtitle discovery to bili_vision.subtitles (V1.2).
+
+    Backward-compatible wrapper: returns the enriched subtitle dict (segments,
+    language, generation type, track metadata) or ``None`` when no usable
+    subtitle body is available. Optional local login credentials are handled by
+    the subtitles module and never logged or returned.
+    """
+    from .subtitles import fetch_subtitles as _fetch_subtitles
+
+    return _fetch_subtitles(url, refresh=refresh)
 
 
 def ensure_audio(video_path: Path) -> Path:
@@ -318,11 +295,12 @@ def transcribe(audio_path: Path) -> dict:
 
 
 def get_transcript(url: str = "", start: float = 0.0, end: float | None = None,
-                   refresh: bool = False) -> dict:
-    """Delegate to the V1.1 on-demand engine (see bili_vision.on_demand)."""
+                   refresh: bool = False, subtitle_only: bool = False) -> dict:
+    """Delegate to the V1.1/V1.2 on-demand engine (see bili_vision.on_demand)."""
     from .on_demand import get_transcript as _impl
 
-    return _impl(url, start=start, end=end, refresh=refresh)
+    return _impl(url, start=start, end=end, refresh=refresh,
+                 subtitle_only=subtitle_only)
 
 
 def slice_segments(transcript: dict, start: float = 0.0, end: float | None = None) -> list[dict]:

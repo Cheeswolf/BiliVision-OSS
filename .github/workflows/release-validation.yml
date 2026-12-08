@@ -2,6 +2,8 @@ name: Release validation
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,3 +29,8 @@ jobs:
         run: python tests/test_oauth_persistence.py
       - name: On-demand ASR tests (mocked, no media)
         run: python tests/test_on_demand_transcript.py
+
+      - name: Subtitle source tests (mocked)
+        run: python tests/test_subtitle_source.py
+      - name: Subtitle duration-limit tests (mocked)
+        run: python tests/test_subtitle_duration_limit.py
