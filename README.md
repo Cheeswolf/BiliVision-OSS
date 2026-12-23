@@ -1,22 +1,136 @@
 # BiliVision
 
-让支持 MCP 的 AI 客户端按需获取 B 站公开视频的真实画面与带时间戳的文本，让模型根据素材自行理解，而非仅依赖第三方摘要。
+**把 B 站链接发给 ChatGPT，问它「03:20 屏幕上那行命令改了哪里？」**
 
-**版本：v1.2.0 · 实验性、自托管、个人使用。** 本项目不提供公共托管实例，也不保证任意视频均可访问或完整理解。
+BiliVision 是一个自托管的 MCP 服务。接入后，支持图像的 AI 客户端可以按时间提取视频画面，对照字幕或本地语音转写，回答你的问题。支持 BV 链接、`b23.tv` 短链和分 P 视频。
 
-## 功能
+[快速开始](#快速开始) · [接入指南](docs/INSTALL.md) · [工具参数](docs/MCP_TOOL_GUIDE.md) · [常见问题](docs/TROUBLESHOOTING.md)
 
-- 获取公开视频的元信息，支持 BV 链接、短链及分 P。
-- 按需提取单帧、多帧或带时间戳的网格拼图。
-- 优先使用可正常获取且覆盖目标区间的原生字幕，否则本地 CPU 按需 ASR（SenseVoiceSmall + Silero VAD；可选 faster-whisper fallback）。
-- V1.2 支持可选本地 B 站登录态字幕发现，优先人工中文字幕、中文 AI 字幕和其他可用语言字幕；`get_transcript(subtitle_only=true)` 只获取字幕，不下载媒体、不运行 ASR。
-- 原生字幕可用于超过媒体下载时长限制的视频；下载、抽帧与 ASR 仍受资源限制。
-- 使用 MCP 工具提供素材；OAuth 2.1、PKCE、动态客户端注册和本地持久化状态；静态令牌仅用于本地调试。
-- 配额、域名校验、缓存管理；无需付费转写模型 API。
+> **v1.2.0 · 实验版 · 个人自托管**
+>
+> 需要自行部署并连接 MCP 客户端。项目不提供公共服务。语音识别可在本机 CPU 上运行，无需付费转写 API。
 
-## 架构
+## 可以怎么问
 
-### 系统逻辑架构
+假设你正在跟着一段编程教程操作。老师说“把这里改一下就好了”，字幕里却没有那行命令。接入后，把视频链接和下面的问题一起发给 AI。
+
+> 03:20 那条命令为什么报错？请对照修改前后的终端画面和老师的讲解，指出具体改了哪个参数。看不清的地方请标出来。
+
+| 需要核对的内容 | AI 可以向 BiliVision 请求的素材 |
+| --- | --- |
+| 屏幕上改了什么？ | 用 `get_frames` 提取 03:18、03:20、03:25 的画面，逐帧对比 |
+| 老师怎么解释？ | 用 `get_transcript` 读取 03:10–03:35 的字幕，覆盖不足时按需转写 |
+| 怎样回到原片核实？ | 根据画面和文本的时间戳，在回答中标出对应位置 |
+
+还可以试试这些问法。
+
+- **找演示片段**　“先取 9 张带时间戳的缩略图，帮我找出可能出现实机演示的时间段，再单独查看关键帧。”
+- **读长课字幕**　“只读取原生字幕，按章节列出知识点和时间戳。标出缺失区间，不下载视频，不做语音转写。”
+
+BiliVision 提供素材，回答由你使用的 AI 生成。抽帧可能漏掉短暂动作，字幕也可能有误。需要核实细节时，可以指定更密集的时间点。
+
+## 快速开始
+
+### 1. 在 Windows 上启动服务
+
+准备 Windows 10/11 x64、Git、Python 3.11+ 和约 3 GB 可用空间。确保 `ffmpeg`、`ffprobe` 已加入 PATH，网络能访问 B 站和 GitHub。基础语音模型约 230 MB。
+
+在 PowerShell 中运行以下命令。
+
+```powershell
+git clone https://github.com/Cheeswolf/BiliVision-OSS.git
+cd BiliVision-OSS
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\install_models.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\check_env.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
+```
+
+首次启动会生成 OAuth 登录密码，保存在 `secrets\oauth_password.txt`。请勿提交或分享此文件。
+
+### 2. 连接 AI 客户端
+
+**同一台电脑上的客户端**可以使用 `http://127.0.0.1:8765/mcp`，认证方式选 OAuth。用以下命令检查本机服务是否响应。
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8765/healthz
+```
+
+**ChatGPT 等远程客户端**无法直接访问你电脑上的 `127.0.0.1`。先按[接入指南](docs/INSTALL.md)配置受控的 HTTPS 入口，再把下方两处示例域名换成自己的域名并运行。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1 -AllowedHosts "mcp.example.com" -PublicUrl "https://mcp.example.com"
+```
+
+在支持自定义 MCP 的客户端添加 `https://你的域名/mcp`，选择 OAuth，在授权页输入首次启动生成的密码。请始终为公网入口启用认证。
+
+### 3. 验证客户端能收到画面
+
+连接后，在对话里试着发送以下请求。
+
+> 请调用 BiliVision 的 `ping` 检查连接，再调用 `visual_probe`，描述你实际看到的测试图片。如果没有收到图片，请直接告诉我。
+
+这一步使用合成图片，只检查连接和图像传递。再选一条你有权访问的 B 站公开视频，附上链接试试下面的请求。
+
+> 先查视频时长，再均匀抽取 6 帧拼成一张图。按时间戳描述每幅画面，只说画面里能确认的内容。
+
+遇到问题可查看[故障排查](docs/TROUBLESHOOTING.md)。使用结束后运行 `powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1`。
+
+## 字幕与语音转写
+
+默认优先读取原生字幕，依次尝试人工中文字幕、中文 AI 字幕和其他可用语言。字幕无法完整覆盖请求区间时，服务会复用缓存，按需在本机转写。默认引擎为 SenseVoiceSmall + Silero VAD，可选 faster-whisper。
+
+如果只想读取字幕，调用 `get_transcript` 时设置 `subtitle_only=true`。这次调用不会下载媒体或启动转写，适合先查询超过媒体下载时长上限的长视频。字幕不可用时会返回错误，字幕有空隙时可能返回 `partial`。
+
+### 可选：配置 B 站登录态字幕
+
+如需发现账户有权访问的字幕轨道，请在本机登录 B 站，并将自己的会话 Cookie 保存至 `secrets/bilibili_cookie.txt`（该目录已被 Git 忽略）。若使用自定义路径，可在启动服务前配置 `BILIVISION_BILIBILI_COOKIE_FILE`；临时测试也可使用 `BILIVISION_BILIBILI_COOKIE` 环境变量，环境变量优先于文件。配置后如服务未读取新设置，请重新启动服务。
+
+- 只将会话凭据保存在自己控制的设备中，限制文件访问权限，不提交 Git，不发送给 AI 客户端。
+- 凭据仅用于字幕轨道发现与登录检查，字幕正文请求不携带 Cookie。
+- 不配置凭据仍可使用默认按需 ASR；纯字幕模式在缺少所需登录态、登录过期或字幕不可用时返回明确错误。
+- 仅访问自己有权获取的内容。详细配置见[安装指南](docs/INSTALL.md#41-可选b-站登录态字幕发现)。
+
+## MCP 工具
+
+| 工具 | 用途 |
+|---|---|
+| `ping` | 连通性检查 |
+| `visual_probe` | 合成图片协议探针 |
+| `get_video_info` | 元信息、时长、缓存及配额 |
+| `get_frames` | 按时间提取画面 |
+| `audio_probe` | 原始音频协议探针 |
+| `get_audio` | 指定区间音频 |
+| `get_transcript` | 字幕优先、按需 ASR、部分结果续取，支持 `subtitle_only` |
+
+`get_transcript` 的参数：`video_url`（B 站链接）、`start`（起始秒数，默认 0）、`end`（结束秒数，省略则到片尾）、`subtitle_only`（默认 false）。
+
+以下示例只读取字幕。请将 `YOUR_BILIBILI_VIDEO_URL` 替换为实际的公开视频链接。
+
+```json
+{
+  "video_url": "YOUR_BILIBILI_VIDEO_URL",
+  "start": 0,
+  "subtitle_only": true
+}
+```
+
+完整参数、配额与续取示例见[工具指南](docs/MCP_TOOL_GUIDE.md)。
+
+## 已知限制
+
+- 当前实现不支持新版 Protobuf 字幕接口。
+- 离散抽帧并非连续视频感知，不能保证复述完整剧情。
+- [早期测试](reports/VALIDATION.md)中，ChatGPT 连接器未将原始音频传给模型。要了解视频里说了什么，请用 `get_transcript`。不同客户端与版本表现可能不同。
+- 每次请求默认最多新增 60 秒语音转写（ASR）。超出预算时返回 `partial`，可按 `next_start` 续取，用 `covered_ranges` 和 `missing_ranges` 检查覆盖范围。`complete` 只表示区间覆盖，不保证文字准确。
+- 长视频冷下载和 CPU 转写可能超时。性能取决于硬件、网络、模型状态和缓存。目前没有人工核对的字错率（CER）基准。faster-whisper 需兼容的 CPU/运行时。
+- OAuth 面向个人使用，单一登录密码，不适合多用户生产环境。公共访问必须认证。不保证客户端重启后的所有连接场景。
+- 仅正常访问有权获取的公开视频。不支持绕过登录、付费、DRM、地区限制或平台访问控制。遇到拒绝或 HTTP 412 应停止当前请求，不规避限制。
+
+## 技术架构
+
+<details>
+<summary>系统架构与数据流</summary>
 
 BiliVision 负责获取、处理和返回视频素材，AI 客户端负责理解素材、回答问题。下图展示单个自托管服务内的逻辑模块，不代表独立部署的微服务。
 
@@ -77,7 +191,10 @@ flowchart TB
     class Bili external;
 ```
 
-### 视频理解与按需转写流程
+</details>
+
+<details>
+<summary>抽帧、字幕与按需转写流程</summary>
 
 客户端先查询视频信息，再按问题选择取帧和转写；两者可以独立调用。默认转写只在原生字幕不能完整覆盖目标区间时进入 ASR 路径，并复用已有 ASR 区间缓存。纯字幕模式 `subtitle_only=true` 不进入 ASR 路径，字幕缺失或访问受限时返回明确错误。
 
@@ -125,75 +242,7 @@ flowchart TD
 
 `complete` 表示目标时间区间已覆盖，不代表文字完全准确。纯字幕模式中，字幕片段存在时间空隙时可返回 `partial`；重复请求相同空隙不一定能补齐字幕，也不会触发 ASR。访问受限、下载失败或资源超限时应返回错误；遇到平台拒绝时不规避访问控制。原始音频工具主要用于协议验证，ChatGPT 的视频语义理解以图像和文本为主。
 
-### MCP 工具
-
-
-| 工具 | 用途 |
-|---|---|
-| ping | 连通性检查 |
-| visual_probe | 合成图片协议探针 |
-| get_video_info | 元信息、时长、缓存及配额 |
-| get_frames | 按时间提取画面 |
-| audio_probe | 原始音频协议探针 |
-| get_audio | 指定区间音频 |
-| get_transcript | 字幕优先、按需 ASR、部分结果续取；支持 `subtitle_only` |
-
-`get_transcript` 的参数：`video_url`（B 站链接）、`start`（起始秒数，默认 0）、`end`（结束秒数，省略则到片尾）、`subtitle_only`（默认 false）。
-
-纯字幕模式 MCP 调用参数示例（请替换为实际公开视频链接）：
-
-```json
-{
-  "video_url": "YOUR_BILIBILI_VIDEO_URL",
-  "start": 0,
-  "subtitle_only": true
-}
-```
-
-默认模式会按需执行本地 ASR；纯字幕模式不会下载媒体或执行 ASR。超过媒体下载时长上限的视频仍可尝试获取原生字幕。
-
-## 快速开始（Windows）
-
-前置：Windows 10/11 x64、Python 3.11+、FFmpeg/ffprobe、可访问所需上游资源的网络。模型安装约 230 MB，媒体缓存需要额外磁盘空间。
-
-```powershell
-git clone https://github.com/Cheeswolf/BiliVision-OSS.git
-cd BiliVision-OSS
-powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
-powershell -ExecutionPolicy Bypass -File .\scripts\install_models.ps1
-powershell -ExecutionPolicy Bypass -File .\scripts\check_env.ps1
-powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
-```
-
-默认 MCP 地址为 `http://127.0.0.1:8765/mcp`，探活路径为 `/healthz`。首次启动会生成 OAuth 登录密码，保存在本地 `secrets\oauth_password.txt`，不要提交或分享此文件。
-
-若需要从远端 AI 客户端访问，请自行配置受控的 HTTPS 入口，并同时设置外部 URL 与 Host 白名单。示例域名不可直接访问。
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1 -AllowedHosts "mcp.example.com" -PublicUrl "https://mcp.example.com"
-```
-
-随后在支持自定义 MCP 的客户端中添加自己的 HTTPS MCP 地址并选择 OAuth。具体配置见[安装指南](docs/INSTALL.md)。使用结束可执行 `scripts\stop.ps1`。
-
-### 可选：配置 B 站登录态字幕
-
-如需发现账户有权访问的字幕轨道，请在本机登录 B 站，并将自己的会话 Cookie 保存至 `secrets/bilibili_cookie.txt`（该目录已被 Git 忽略）。若使用自定义路径，可在启动服务前配置 `BILIVISION_BILIBILI_COOKIE_FILE`；临时测试也可使用 `BILIVISION_BILIBILI_COOKIE` 环境变量，环境变量优先于文件。配置后如服务未读取新设置，请重新启动服务。
-
-- 只将会话凭据保存在自己控制的设备中，限制文件访问权限，不提交 Git，不发送给 AI 客户端。
-- 凭据仅用于字幕轨道发现与登录检查，字幕正文请求不携带 Cookie。
-- 不配置凭据仍可使用默认按需 ASR；纯字幕模式在缺少所需登录态、登录过期或字幕不可用时返回明确错误。
-- 仅访问自己有权获取的内容。详细配置见[安装指南](docs/INSTALL.md#41-可选b-站登录态字幕发现)。
-
-## 已知限制
-
-- V1.2 字幕轨发现可选使用本地登录会话；凭据仅保存在本机，正文请求不携带 Cookie。当前实现不支持新版 Protobuf 字幕接口。请仅访问有权获取的内容，不分享凭据。
-
-- 离散抽帧并非连续视频感知；不能保证复述完整剧情。
-- 既有 ChatGPT 连接器实测未将 MCP AudioContent 传入模型上下文，音频语义请通过 get_transcript 获取。不同客户端与版本表现可能不同。
-- 区间转写单次默认最多新增 60 秒 ASR 音频；超过预算返回 partial、covered_ranges、missing_ranges、next_start。complete 只表示区间覆盖，不保证文字准确。
-- 长视频冷下载和 CPU 转写可能超时。性能取决于硬件、网络、模型状态和缓存；无人工 CER 基准。faster-whisper 需兼容的 CPU/运行时。
-- OAuth 面向个人使用，单一登录密码；非生产级多租户服务。公共访问必须认证；不保证客户端重启后的所有连接场景。
-- 仅正常访问有权获取的公开视频。不支持绕过登录、付费、DRM、地区限制或平台访问控制；遇到拒绝或 HTTP 412 应停止当前请求，不规避限制。
+</details>
 
 ## 文档与测试
 
