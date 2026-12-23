@@ -1,8 +1,12 @@
 # BiliVision
 
-**把 B 站链接发给 ChatGPT，问它「03:20 屏幕上那行命令改了哪里？」**
+**把 B 站链接发给 ChatGPT，问它「视频里，哪两个字母写反了？」**
 
 BiliVision 是一个自托管的 MCP 服务。接入后，支持图像的 AI 客户端可以按时间提取视频画面，对照字幕或本地语音转写，回答你的问题。支持 BV 链接、`b23.tv` 短链和分 P 视频。
+
+![本地抽帧演示：00:02 的 git status --shrot 报错，00:06 改为 git status --short 后成功列出文件](docs/images/bilivision-frames.gif)
+
+*本地演示 · 用 [BiliVision 抽帧代码](bili_vision/video_frames.py) 从自制的 Git 教程片段提取两帧。提问和讲解为后期添加，未经过 B 站下载或 ChatGPT 在线调用。*
 
 [快速开始](#快速开始) · [接入指南](docs/INSTALL.md) · [工具参数](docs/MCP_TOOL_GUIDE.md) · [常见问题](docs/TROUBLESHOOTING.md)
 
