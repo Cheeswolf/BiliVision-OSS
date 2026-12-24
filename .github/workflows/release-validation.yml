@@ -39,6 +39,16 @@ jobs:
         run: python -m unittest discover -s tests -p test_launch_config.py
       - name: Open desktop panel and check service lifecycle
         run: python tests/smoke_desktop.py
+      - name: Install FFmpeg for the first-run test
+        shell: pwsh
+        run: |
+          if (!(Get-Command ffprobe -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+          }
+          ffmpeg -version
+          ffprobe -version
+      - name: Exercise the Windows batch installer in a clean checkout
+        run: python tests/smoke_installer.py
   container:
     runs-on: ubuntu-latest
     timeout-minutes: 20
