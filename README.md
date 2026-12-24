@@ -8,11 +8,40 @@ BiliVision 是一个自托管的 MCP 服务。接入后，支持图像的 AI 客
 
 *本地演示 · 用 [BiliVision 抽帧代码](bili_vision/video_frames.py) 从自制的 Git 教程片段提取两帧。提问和讲解为后期添加，未经过 B 站下载或 ChatGPT 在线调用。*
 
-[快速开始](#快速开始) · [接入指南](docs/INSTALL.md) · [工具参数](docs/MCP_TOOL_GUIDE.md) · [常见问题](docs/TROUBLESHOOTING.md)
+[在线实测](#在线实测) · [快速开始](#快速开始) · [接入指南](docs/INSTALL.md) · [工具参数](docs/MCP_TOOL_GUIDE.md) · [常见问题](docs/TROUBLESHOOTING.md)
 
 > **v1.2.0 · 实验版 · 个人自托管**
 >
 > 需要自行部署并连接 MCP 客户端。项目不提供公共服务。语音识别可在本机 CPU 上运行，无需付费转写 API。
+
+## 在线实测
+
+**她说要回家时，画面里有什么是字幕没告诉你的？**
+
+在 ChatGPT 中通过 BiliVision 查看了伊莫可Imoko 的[《小时候的命有多硬》](https://www.bilibili.com/video/BV1MUtP6PEnd?t=43)。以下是这次调用的结果摘要。
+
+| 素材 | 实际看到的内容 |
+| --- | --- |
+| 00:41.92–00:43.64 的 B 站 AI 字幕 | “我先回家了” |
+| 00:43 的画面 | 角色侧过脸，露出的眼睛呈螺旋状，头顶还有黄色小字“想回泉水了”。 |
+
+台词听起来像一句普通的告别。看到螺旋眼和头顶的吐槽，才明白她可能还晕着，在强装镇定。
+
+<details>
+<summary>在自己的客户端里复现</summary>
+
+接入 BiliVision 后，复制下面的提问。先让模型分别描述两种素材，再请它解释笑点。
+
+```text
+https://www.bilibili.com/video/BV1MUtP6PEnd
+请用 BiliVision 读取 00:32 到 00:46 的字幕，并单独查看 00:43 的画面。
+角色这时说了什么？她的眼睛是什么样的？头顶写了什么？
+请区分字幕、画面和你的推断，没看清的地方不要猜。
+```
+
+本次实测使用了已缓存的视频。ChatGPT 收到了 `get_frames` 返回的 6 帧拼图（第 2、9、17、25、34、43 秒）和 `get_transcript` 返回的 32–46 秒字幕。只想核对这处细节时，取第 43 秒一帧即可。
+
+</details>
 
 ## 可以怎么问
 
@@ -59,6 +88,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8765/healthz
 ```
+
+如果服务跑在个人电脑上，请保持电脑联网且处于唤醒状态。电脑从睡眠或休眠恢复后，若连接失败，先检查本机服务和公网隧道，再重试 `ping`。
 
 **ChatGPT 等远程客户端**无法直接访问你电脑上的 `127.0.0.1`。先按[接入指南](docs/INSTALL.md)配置受控的 HTTPS 入口，再把下方两处示例域名换成自己的域名并运行。
 
