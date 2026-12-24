@@ -4,14 +4,14 @@
 
 ## Windows 桌面版
 
-1. 解压完整仓库到可写目录，安装 Python 3.11+（包含 Tk），确保命令行能找到 ffmpeg 和 ffprobe。
+1. 解压完整仓库到可写目录，安装 Python 3.14 x64（包含 Tk），确保命令行能找到 ffmpeg 和 ffprobe。
 2. 双击根目录的 `BiliVision.cmd`。首次启动会创建虚拟环境、安装依赖并下载模型。SenseVoice 压缩包约 1 GB，请为解压和缓存留出额外空间。运行期间保留控制台窗口。
 3. 看到“本机服务在线”后，复制窗口中的地址，在同机客户端选择 OAuth。点“打开密码目录”，在本机查看 `oauth_password.txt`，仅在自己的授权页输入密码。
 4. 连接后让客户端调用 `ping` 和 `visual_probe`，确认能描述测试图形。
 
 远程客户端需要[配置 HTTPS 入口](INSTALL.md)。点击“停止”，输入你控制的域名（例如 `mcp.example.com`，不带协议、路径或端口），再点“启动”。窗口只检测本地服务。关闭窗口会停止服务，下次启动默认恢复本机模式。
 
-如果安装中断，重新双击即可。更新依赖或丢失模型后，删除 `.venv/bilivision.ready` 标记再启动。已有虚拟环境必须包含 Tk 且 Python 版本符合要求。端口冲突时窗口不会停止其他程序。
+如果安装中断，重新双击即可。更新依赖或丢失模型后，删除 `.venv/bilivision.ready` 标记再启动。如果旧版创建了不兼容的 .venv，请先停止服务，将它重命名为 .venv-backup，安装 Python 3.14 x64 后再双击启动。端口冲突时窗口不会停止其他程序。
 
 ## Docker Compose
 
@@ -45,6 +45,6 @@ docker compose up -d
 
 ## English quick reference
 
-On Windows install Python 3.11+ with Tk and put FFmpeg and ffprobe on PATH. Double-click `BiliVision.cmd` in the extracted repository. Keep the console open. The desktop panel starts locally and stops its own process on close. To use an existing HTTPS proxy, stop the service, enter its hostname and start again.
+On Windows install Python 3.14 x64 with Tk and put FFmpeg and ffprobe on PATH. Double-click `BiliVision.cmd` in the extracted repository. Keep the console open. The desktop panel starts locally and stops its own process on close. To use an existing HTTPS proxy, stop the service, enter its hostname and start again.
 
 For Docker Compose v2, use the commands above. Wait for model setup and a healthy service before reading the password in a private terminal. Use OAuth. The host port binds to loopback. For remote use, configure a separate HTTPS proxy for all paths, preserve Host and set BILIVISION_DOMAIN to the hostname. Keep the credentials volume private. Neither launcher provisions a tunnel.

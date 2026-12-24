@@ -52,7 +52,7 @@ The test used cached video, a six-frame grid at 2, 9, 17, 25, 34 and 43 seconds,
 
 ## Quick start
 
-**Experimental launchers.** With Python 3.11+ (Tk included) and FFmpeg on PATH, double-click `BiliVision.cmd` on Windows. For Linux, see [Docker Compose and desktop instructions](docs/LAUNCH.md). Manual setup follows.
+**Experimental launchers.** With Python 3.14 x64 (Tk included) and FFmpeg on PATH, double-click `BiliVision.cmd` on Windows. For Linux, see [Docker Compose and desktop instructions](docs/LAUNCH.md). Manual setup follows.
 
 ### 1. Start the server on Windows
 
