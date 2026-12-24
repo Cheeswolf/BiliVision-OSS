@@ -1,18 +1,20 @@
-# BiliVision
+<p align="center"><img src="docs/images/bilivision-icon.png" width="84" height="84" alt="BiliVision"></p>
 
-**把 B 站链接发给 ChatGPT，问它「视频里，哪两个字母写反了？」**
+<h1 align="center">BiliVision</h1>
 
-BiliVision 是一个自托管的 MCP 服务。接入后，支持图像的 AI 客户端可以按时间提取视频画面，对照字幕或本地语音转写，回答你的问题。支持 BV 链接、`b23.tv` 短链和分 P 视频。
+<p align="center"><strong>让你的 AI 看见 B 站视频里的细节</strong></p>
 
-![本地抽帧演示：00:02 的 git status --shrot 报错，00:06 改为 git status --short 后成功列出文件](docs/images/bilivision-frames.gif)
+<p align="center">简体中文 · <a href="README.en.md">English</a></p>
 
-*本地演示 · 用 [BiliVision 抽帧代码](bili_vision/video_frames.py) 从自制的 Git 教程片段提取两帧。提问和讲解为后期添加，未经过 B 站下载或 ChatGPT 在线调用。*
+把 B 站链接发给 ChatGPT，问它「她说要回家时，头顶那行小字写了什么？」BiliVision 可以取出那一秒的画面和前后的台词，让你对照原片核实答案。
 
-[在线实测](#在线实测) · [快速开始](#快速开始) · [接入指南](docs/INSTALL.md) · [工具参数](docs/MCP_TOOL_GUIDE.md) · [常见问题](docs/TROUBLESHOOTING.md)
+[在线实测](#在线实测) · [快速开始](#快速开始) · [工具参数](docs/MCP_TOOL_GUIDE.md) · [故障排查](docs/TROUBLESHOOTING.md)
 
-> **v1.2.0 · 实验版 · 个人自托管**
->
-> 需要自行部署并连接 MCP 客户端。项目不提供公共服务。语音识别可在本机 CPU 上运行，无需付费转写 API。
+**v1.2.0 · 个人自托管 · 实验版**　需要自行部署 MCP 服务并连接支持图像的客户端。项目不提供公共实例。
+
+- **看画面**　指定时间取帧，或用带时间戳的拼图浏览全片。支持 BV 链接、短链和分 P。
+- **查台词**　优先读取 B 站字幕。字幕覆盖不足时，可在本机 CPU 上转写所需片段，无需付费转写 API。
+- **控制发送的内容**　可以只取字幕。客户端会收到请求的素材，处理敏感内容前请确认客户端的数据使用方式。
 
 ## 在线实测
 
@@ -45,7 +47,13 @@ https://www.bilibili.com/video/BV1MUtP6PEnd
 
 ## 可以怎么问
 
-假设你正在跟着一段编程教程操作。老师说“把这里改一下就好了”，字幕里却没有那行命令。接入后，把视频链接和下面的问题一起发给 AI。
+### 编程教程里，哪两个字母写反了？
+
+![本地抽帧演示：00:02 的 git status --shrot 报错，00:06 改为 git status --short 后成功列出文件](docs/images/bilivision-frames.gif)
+
+*本地演示 · 用 [BiliVision 抽帧代码](bili_vision/video_frames.py) 从自制的 Git 教程片段提取两帧。提问和讲解为后期添加，未经过 B 站下载或 ChatGPT 在线调用。*
+
+遇到老师只说“把这里改一下”的教程，可以把视频链接和下面的问题一起发给 AI。
 
 > 03:20 那条命令为什么报错？请对照修改前后的终端画面和老师的讲解，指出具体改了哪个参数。看不清的地方请标出来。
 
