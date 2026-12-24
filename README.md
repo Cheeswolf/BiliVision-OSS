@@ -72,9 +72,11 @@ BiliVision 提供素材，回答由你使用的 AI 生成。抽帧可能漏掉�
 
 ## 快速开始
 
+**新入口（试用）**　已安装 Python 3.14 x64（含 Tk）和 FFmpeg 的 Windows 用户可以解压仓库后双击 `BiliVision.cmd`。Linux 主机可选 Docker Compose。详见[桌面管理与容器部署](docs/LAUNCH.md)。下面保留 PowerShell 手动安装步骤。
+
 ### 1. 在 Windows 上启动服务
 
-准备 Windows 10/11 x64、Git、Python 3.11+ 和约 3 GB 可用空间。确保 `ffmpeg`、`ffprobe` 已加入 PATH，网络能访问 B 站和 GitHub。基础语音模型约 230 MB。
+准备 Windows 10/11 x64、Git、Python 3.11+ 和约 3 GB 可用空间。确保 `ffmpeg`、`ffprobe` 已加入 PATH，网络能访问 B 站和 GitHub。首次下载的 SenseVoice 压缩包约 1 GB。
 
 在 PowerShell 中运行以下命令。
 

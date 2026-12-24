@@ -52,9 +52,11 @@ The test used cached video, a six-frame grid at 2, 9, 17, 25, 34 and 43 seconds,
 
 ## Quick start
 
+**Experimental launchers.** With Python 3.14 x64 (Tk included) and FFmpeg on PATH, double-click `BiliVision.cmd` on Windows. For Linux, see [Docker Compose and desktop instructions](docs/LAUNCH.md). Manual setup follows.
+
 ### 1. Start the server on Windows
 
-Use Windows 10/11 x64, Git, Python 3.11+, and about 3 GB of free space. Put `ffmpeg` and `ffprobe` on your PATH. The machine needs access to GitHub and Bilibili. The initial model download is about 230 MB.
+Use Windows 10/11 x64, Git, Python 3.11+, and about 3 GB of free space. Put `ffmpeg` and `ffprobe` on your PATH. The machine needs access to GitHub and Bilibili. The initial SenseVoice archive is about 1 GB.
 
 Run in PowerShell.
 

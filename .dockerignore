@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!requirements.txt
+!bili_vision/
+!bili_vision/**/*.py
+!scripts/
+!scripts/launch_config.py
+**/__pycache__/
+**/*.pyc

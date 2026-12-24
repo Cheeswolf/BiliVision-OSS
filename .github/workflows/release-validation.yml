@@ -33,4 +33,37 @@ jobs:
       - name: Subtitle source tests (mocked)
         run: python tests/test_subtitle_source.py
       - name: Subtitle duration-limit tests (mocked)
-        run: python tests/test_subtitle_duration_limit.py
+        run: python -m unittest discover -s tests -p test_subtitle_duration_limit.py
+
+      - name: Launcher configuration
+        run: python -m unittest discover -s tests -p test_launch_config.py
+      - name: Open desktop panel and check service lifecycle
+        run: python tests/smoke_desktop.py
+      - name: Install FFmpeg for the first-run test
+        shell: pwsh
+        run: |
+          if (!(Get-Command ffprobe -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+          }
+          ffmpeg -version
+          ffprobe -version
+      - name: Exercise the Windows batch installer in a clean checkout
+        run: python tests/smoke_installer.py
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and check container
+        run: |
+          docker compose up --build -d --wait --wait-timeout 480
+          curl -fsS http://127.0.0.1:8765/healthz
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/mcp)" = 401
+          docker compose up --force-recreate -d --wait --wait-timeout 180
+          curl -fsS http://127.0.0.1:8765/healthz
+      - if: failure()
+        run: docker compose logs --tail 25
+      - if: always()
+        run: docker compose down
